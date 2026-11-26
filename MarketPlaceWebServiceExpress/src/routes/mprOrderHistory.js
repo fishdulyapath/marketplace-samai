@@ -1,4 +1,5 @@
 const express = require('express');
+const { cancelledInvoiceSql, activeReceiptSql } = require('../utils/orderCancellationSql');
 const { query } = require('../db');
 const { pendingIdentity, pendingAdmin } = require('../auth/pendingOrderAuth');
 const { MAIN_DOC_NO_SQL, isValidDocNoParam } = require('../utils/orderDocNo');
@@ -36,14 +37,15 @@ module.exports = function mprOrderHistory({ orderHistoryCte, mapOrderRow, orderR
     const invoiceNos = [...new Set(rows.map(row => row.inv_doc_no).filter(Boolean))];
     if (invoiceNos.length) {
       const invoices = await query(`SELECT t.doc_no,t.doc_date::text AS doc_date,t.total_amount,
+        ${cancelledInvoiceSql('t')} AS is_cancelled,
         GREATEST(0,COALESCE(t.total_amount,0)-COALESCE((SELECT SUM(COALESCE(p.sum_pay_money,0))
           FROM ap_ar_trans_detail p WHERE p.billing_no=t.doc_no AND p.billing_date=t.doc_date
-          AND p.trans_flag=239 AND COALESCE(p.last_status,0)=0),0)
-          -COALESCE((SELECT MAX(cb.total_amount_pay) FROM cb_trans cb WHERE cb.doc_no=t.doc_no),0)) AS balance
-        FROM ic_trans t WHERE t.trans_flag=44 AND COALESCE(t.last_status,0)=0 AND t.doc_no=ANY($1::text[])`, [invoiceNos]);
+          AND p.trans_flag=239 AND ${activeReceiptSql('p')}),0)
+          -COALESCE((SELECT MAX(cb.total_amount_pay) FROM cb_trans cb WHERE cb.doc_no=t.doc_no AND cb.trans_flag=44),0)) AS balance
+        FROM ic_trans t WHERE t.trans_flag=44 AND t.doc_no=ANY($1::text[])`, [invoiceNos]);
       const receipts = await query(`SELECT p.billing_no AS inv_doc_no,p.billing_date::text AS billing_date,p.doc_no AS receipt_doc_no,
         COALESCE(p.sum_pay_money,0) AS amount FROM ap_ar_trans_detail p
-        WHERE p.trans_flag=239 AND COALESCE(p.last_status,0)=0 AND p.billing_no=ANY($1::text[])`, [invoiceNos]);
+        WHERE p.trans_flag=239 AND ${activeReceiptSql('p')} AND p.billing_no=ANY($1::text[])`, [invoiceNos]);
       const receiptsByInvoice = new Map();
       for (const receipt of receipts.rows) {
         const entries = receiptsByInvoice.get(receipt.inv_doc_no) || [];
@@ -57,13 +59,14 @@ module.exports = function mprOrderHistory({ orderHistoryCte, mapOrderRow, orderR
         if (!invoice) continue;
         row.inv_doc_date = invoice.doc_date;
         row.invoice_total_amount = Number(invoice.total_amount);
-        row.payment_balance = Number(invoice.balance);
-        row.paid_amount = Math.max(0, row.invoice_total_amount - row.payment_balance);
+        row.payment_balance = invoice.is_cancelled ? 0 : Number(invoice.balance);
+        row.paid_amount = invoice.is_cancelled ? 0 : Math.max(0, row.invoice_total_amount - row.payment_balance);
+        if (invoice.is_cancelled) row.status = 'cancel';
         row.receipt_documents = (receiptsByInvoice.get(invoice.doc_no) || [])
           .filter(receipt => receipt.billing_date === invoice.doc_date)
           .map(({ doc_no, amount }) => ({ doc_no, amount }));
         if (row.status === 'success' && row.payment_balance > 0) row.status = 'payment';
-        row.balance = counted.has(invoice.doc_no) ? 0 : Number(invoice.balance);
+        row.balance = counted.has(invoice.doc_no) ? 0 : row.payment_balance;
         if (counted.has(invoice.doc_no)) row.invoiced_amount = 0;
         counted.add(invoice.doc_no);
       }

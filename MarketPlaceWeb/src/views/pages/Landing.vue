@@ -1221,7 +1221,7 @@ const productImagePlaceholder = ProductService.getPlaceholderImage();
                         </div>
                         <div class="footer-contact-list">
                             <p>🚚 จัดส่งฟรีตามพื้นที่ (ข้ามเขต/ข้ามจังหวัด)ยอดซื้อ 5,001 บาทขึ้นไป</p>
-                            <p>จัดส่งฟรีในพื้นที่ จังหวัดลำพูน, จังหวัดเชียงใหม่, ลำปาง และเชียงราย </p>
+
                             <div v-if="displayCompanyAddress" class="footer-contact-item">
                                 <i class="pi pi-map-marker"></i>
                                 <span>{{ displayCompanyAddress }}</span>

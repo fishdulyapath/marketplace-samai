@@ -1,4 +1,5 @@
 const express = require('express');
+const { cancelledInvoiceSql, activeReceiptSql } = require('../utils/orderCancellationSql');
 const router = express.Router();
 const crypto = require('crypto');
 const uuidv4 = () => crypto.randomUUID();
@@ -1375,25 +1376,25 @@ FROM (
       SELECT balance_amount FROM (
         SELECT cust_code, doc_date, credit_date AS due_date, doc_no, trans_flag AS doc_type, used_status, doc_ref AS ref_doc_no, doc_ref_date AS ref_doc_date,
           COALESCE(total_amount,0) AS amount,
-          COALESCE(total_amount,0) - (SELECT COALESCE(SUM(COALESCE(sum_pay_money,0)),0) FROM ap_ar_trans_detail WHERE COALESCE(last_status,0)=0 AND trans_flag IN (239) AND ic_trans.doc_no=ap_ar_trans_detail.billing_no AND ic_trans.doc_date=ap_ar_trans_detail.billing_date) AS balance_amount,
+          COALESCE(total_amount,0) - (SELECT COALESCE(SUM(COALESCE(sum_pay_money,0)),0) FROM ap_ar_trans_detail WHERE ${activeReceiptSql('ap_ar_trans_detail')} AND trans_flag IN (239) AND ic_trans.doc_no=ap_ar_trans_detail.billing_no AND ic_trans.doc_date=ap_ar_trans_detail.billing_date) AS balance_amount,
           branch_code
         FROM ic_trans WHERE COALESCE(last_status,0)=0 AND trans_flag=44 AND inquiry_type IN (0,2) AND cust_code=ic_qt.cust_code
         UNION ALL
         SELECT cust_code, doc_date, credit_date AS due_date, doc_no, trans_flag AS doc_type, used_status, '' AS ref_doc_no, NULL AS ref_doc_date,
           COALESCE(total_amount,0) AS amount,
-          COALESCE(total_amount,0) - (SELECT COALESCE(SUM(COALESCE(sum_pay_money,0)),0) FROM ap_ar_trans_detail WHERE COALESCE(last_status,0)=0 AND trans_flag IN (239) AND ic_trans.doc_no=ap_ar_trans_detail.billing_no AND ic_trans.doc_date=ap_ar_trans_detail.billing_date) AS balance_amount,
+          COALESCE(total_amount,0) - (SELECT COALESCE(SUM(COALESCE(sum_pay_money,0)),0) FROM ap_ar_trans_detail WHERE ${activeReceiptSql('ap_ar_trans_detail')} AND trans_flag IN (239) AND ic_trans.doc_no=ap_ar_trans_detail.billing_no AND ic_trans.doc_date=ap_ar_trans_detail.billing_date) AS balance_amount,
           branch_code
         FROM ic_trans WHERE COALESCE(last_status,0)=0 AND trans_flag IN (46,93,95,99,101) AND cust_code=ic_qt.cust_code
         UNION ALL
         SELECT cust_code, doc_date, credit_date AS due_date, doc_no, trans_flag AS doc_type, used_status, '' AS ref_doc_no, NULL AS ref_doc_date,
           -1*COALESCE(total_amount,0) AS amount,
-          -1*(COALESCE(total_amount,0) + (SELECT COALESCE(SUM(COALESCE(sum_pay_money,0)),0) FROM ap_ar_trans_detail WHERE COALESCE(last_status,0)=0 AND trans_flag IN (239) AND ic_trans.doc_no=ap_ar_trans_detail.billing_no AND ic_trans.doc_date=ap_ar_trans_detail.billing_date)) AS balance_amount,
+          -1*(COALESCE(total_amount,0) + (SELECT COALESCE(SUM(COALESCE(sum_pay_money,0)),0) FROM ap_ar_trans_detail WHERE ${activeReceiptSql('ap_ar_trans_detail')} AND trans_flag IN (239) AND ic_trans.doc_no=ap_ar_trans_detail.billing_no AND ic_trans.doc_date=ap_ar_trans_detail.billing_date)) AS balance_amount,
           branch_code
         FROM ic_trans WHERE COALESCE(last_status,0)=0 AND ((trans_flag=48 AND inquiry_type IN (0,2,4)) OR trans_flag IN (97,103)) AND cust_code=ic_qt.cust_code
       ) AS xx WHERE balance_amount <> 0 AND doc_no = ap_ar.billing_no ORDER BY cust_code, doc_date, doc_no LIMIT 1
     ),0) AS balance,
     CASE
-      WHEN ic_soc.doc_no IS NOT NULL OR ic_ssc.doc_no IS NOT NULL THEN 'cancel'
+      WHEN ic_soc.doc_no IS NOT NULL OR ic_ssc.doc_no IS NOT NULL OR ${cancelledInvoiceSql('ic_inv')} THEN 'cancel'
       WHEN ap_ar.doc_no IS NOT NULL OR cb_inv.total_amount_pay > 0 THEN 'success'
       WHEN ap_ar.doc_no IS NULL AND ap_inv.doc_no IS NOT NULL THEN 'payment'
       WHEN ap_ar.doc_no IS NULL AND ap_inv.doc_no IS NULL AND ap_so.doc_no IS NOT NULL THEN 'packing'
@@ -1428,8 +1429,8 @@ FROM (
       JOIN ic_trans a ON a.doc_no = b.doc_no
      WHERE b.ref_doc_no = ic_inv.doc_no
   ) cn ON TRUE
-  LEFT JOIN cb_trans cb_inv ON cb_inv.doc_no = ap_inv.doc_no AND ic_inv.trans_flag = 44
-  LEFT JOIN ap_ar_trans_detail ap_ar ON ap_ar.billing_no = ap_inv.doc_no AND ap_ar.trans_flag = 239
+  LEFT JOIN cb_trans cb_inv ON cb_inv.doc_no = ap_inv.doc_no AND cb_inv.trans_flag = 44
+  LEFT JOIN ap_ar_trans_detail ap_ar ON ap_ar.billing_no = ap_inv.doc_no AND ap_ar.trans_flag = 239 AND ${activeReceiptSql('ap_ar')}
   LEFT JOIN cb_trans ap_ar_cb ON ap_ar_cb.doc_no = ap_ar.doc_no AND ap_ar_cb.trans_flag = 239
   WHERE ic_qt.trans_flag = 30 AND ${custPredicate}
     ${marketplaceDocWhere('ic_qt')}
@@ -1766,19 +1767,19 @@ router.get('/getOrderHeader', async (req, res) => {
             SELECT balance_amount FROM (
               SELECT cust_code, doc_date, credit_date AS due_date, doc_no, trans_flag AS doc_type, used_status, doc_ref AS ref_doc_no, doc_ref_date AS ref_doc_date,
                 COALESCE(total_amount,0) AS amount,
-                COALESCE(total_amount,0) - (SELECT COALESCE(SUM(COALESCE(sum_pay_money,0)),0) FROM ap_ar_trans_detail WHERE COALESCE(last_status,0)=0 AND trans_flag IN (239) AND ic_trans.doc_no=ap_ar_trans_detail.billing_no AND ic_trans.doc_date=ap_ar_trans_detail.billing_date) AS balance_amount,
+                COALESCE(total_amount,0) - (SELECT COALESCE(SUM(COALESCE(sum_pay_money,0)),0) FROM ap_ar_trans_detail WHERE ${activeReceiptSql('ap_ar_trans_detail')} AND trans_flag IN (239) AND ic_trans.doc_no=ap_ar_trans_detail.billing_no AND ic_trans.doc_date=ap_ar_trans_detail.billing_date) AS balance_amount,
                 branch_code
               FROM ic_trans WHERE COALESCE(last_status,0)=0 AND trans_flag=44 AND (inquiry_type=0 OR inquiry_type=2) AND cust_code=ic_qt.cust_code
               UNION ALL
               SELECT cust_code, doc_date, credit_date AS due_date, doc_no, trans_flag AS doc_type, used_status, '' AS ref_doc_no, NULL AS ref_doc_date,
                 COALESCE(total_amount,0) AS amount,
-                COALESCE(total_amount,0) - (SELECT COALESCE(SUM(COALESCE(sum_pay_money,0)),0) FROM ap_ar_trans_detail WHERE COALESCE(last_status,0)=0 AND trans_flag IN (239) AND ic_trans.doc_no=ap_ar_trans_detail.billing_no AND ic_trans.doc_date=ap_ar_trans_detail.billing_date) AS balance_amount,
+                COALESCE(total_amount,0) - (SELECT COALESCE(SUM(COALESCE(sum_pay_money,0)),0) FROM ap_ar_trans_detail WHERE ${activeReceiptSql('ap_ar_trans_detail')} AND trans_flag IN (239) AND ic_trans.doc_no=ap_ar_trans_detail.billing_no AND ic_trans.doc_date=ap_ar_trans_detail.billing_date) AS balance_amount,
                 branch_code
               FROM ic_trans WHERE COALESCE(last_status,0)=0 AND (trans_flag=46 OR trans_flag=93 OR trans_flag=99 OR trans_flag=95 OR trans_flag=101) AND cust_code=ic_qt.cust_code
               UNION ALL
               SELECT cust_code, doc_date, credit_date AS due_date, doc_no, trans_flag AS doc_type, used_status, '' AS ref_doc_no, NULL AS ref_doc_date,
                 -1*COALESCE(total_amount,0) AS amount,
-                -1*(COALESCE(total_amount,0) + (SELECT COALESCE(SUM(COALESCE(sum_pay_money,0)),0) FROM ap_ar_trans_detail WHERE COALESCE(last_status,0)=0 AND trans_flag IN (239) AND ic_trans.doc_no=ap_ar_trans_detail.billing_no AND ic_trans.doc_date=ap_ar_trans_detail.billing_date)) AS balance_amount,
+                -1*(COALESCE(total_amount,0) + (SELECT COALESCE(SUM(COALESCE(sum_pay_money,0)),0) FROM ap_ar_trans_detail WHERE ${activeReceiptSql('ap_ar_trans_detail')} AND trans_flag IN (239) AND ic_trans.doc_no=ap_ar_trans_detail.billing_no AND ic_trans.doc_date=ap_ar_trans_detail.billing_date)) AS balance_amount,
                 branch_code
               FROM ic_trans WHERE COALESCE(last_status,0)=0 AND ((trans_flag=48 AND inquiry_type IN (0,2,4)) OR trans_flag=97 OR trans_flag=103) AND cust_code=ic_qt.cust_code
             ) AS xx WHERE balance_amount <> 0 AND doc_no = ap_ar.billing_no ORDER BY cust_code, doc_date, doc_no LIMIT 1
@@ -1786,7 +1787,7 @@ router.get('/getOrderHeader', async (req, res) => {
           -- ⚠️ ต้องเรียงเงื่อนไขเหมือน orderHistoryCte() เป๊ะ ไม่งั้นหน้ารายละเอียด
           --    กับหน้าประวัติจะบอกสถานะคนละอย่างสำหรับใบเดียวกัน
           CASE
-            WHEN ic_soc.doc_no IS NOT NULL OR ic_ssc.doc_no IS NOT NULL THEN 'cancel'
+            WHEN ic_soc.doc_no IS NOT NULL OR ic_ssc.doc_no IS NOT NULL OR ${cancelledInvoiceSql('ic_inv')} THEN 'cancel'
             WHEN ap_ar.doc_no IS NOT NULL OR cb_inv.total_amount_pay > 0 THEN 'success'
             WHEN ap_ar.doc_no IS NULL AND ap_inv.doc_no IS NOT NULL THEN 'payment'
             WHEN ap_ar.doc_no IS NULL AND ap_inv.doc_no IS NULL AND ap_so.doc_no IS NOT NULL THEN 'packing'
@@ -1801,8 +1802,8 @@ router.get('/getOrderHeader', async (req, res) => {
         LEFT JOIN ap_ar_trans_detail ap_inv ON ap_inv.billing_no = ap_so.doc_no AND ap_inv.trans_flag = 44
         LEFT JOIN ic_trans ic_inv ON ic_inv.doc_no = ap_inv.doc_no AND ic_inv.trans_flag = 44
         -- การจ่ายผ่านสมุดเงินสด — ต้องมีเหมือน orderHistoryCte() ไม่งั้นสถานะไม่ตรงกัน
-        LEFT JOIN cb_trans cb_inv ON cb_inv.doc_no = ap_inv.doc_no AND ic_inv.trans_flag = 44
-        LEFT JOIN ap_ar_trans_detail ap_ar ON ap_ar.billing_no = ap_inv.doc_no AND ap_ar.trans_flag = 239
+        LEFT JOIN cb_trans cb_inv ON cb_inv.doc_no = ap_inv.doc_no AND cb_inv.trans_flag = 44
+        LEFT JOIN ap_ar_trans_detail ap_ar ON ap_ar.billing_no = ap_inv.doc_no AND ap_ar.trans_flag = 239 AND ${activeReceiptSql('ap_ar')}
         LEFT JOIN ic_trans_shipment its ON its.doc_no = ic_qt.doc_no
         WHERE ic_qt.trans_flag = 30 AND ic_qt.cust_code = $1
           AND ${docNoPrefixCondition('ic_qt', 2)}
